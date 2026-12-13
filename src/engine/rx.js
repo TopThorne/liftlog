@@ -1,4 +1,5 @@
 // Prescription parser and formatter.
+// "@8" alone means RPE 8.
 // Accepts compact shorthand and the wording most training spreadsheets use:
 //   "4x5 @72.5% rpe<=7"   "3x8-10 rir2"   "2x10-12/side rir3"   "1x1 @92.5% rpe8 #opener"
 //   "4 sets of 5 @ ≤ RPE 7"   "3 sets of 8-10 @ 3 RIR"   "2 singles @ ≤ RPE 6"
@@ -56,6 +57,7 @@ function parseShorthand(text) {
   const errors = [];
   // normalise: "×" → x, "≤" → <=, spaces after @ and around operators
   let t = text.replace(/×/g, "x").replace(/≤/g, "<=").replace(/@\s+/g, "@").replace(/\s*(<=|-|\/)\s*/g, "$1")
+    .replace(/(\S)@/g, "$1 @")
     .replace(/\s+%/g, "%").replace(/(\d)\s+kg\b/gi, "$1kg").replace(/\b(rpe|rir)\s+/gi, "$1").replace(/\s+x\s+/gi, "x");
   const tokens = t.split(/\s+/).filter(Boolean);
   let sawScheme = false;
@@ -67,6 +69,10 @@ function parseShorthand(text) {
       rx.pct = toNum(m[1]);
     } else if ((m = new RegExp(`^@?${num}kg$`, "i").exec(tok))) {
       rx.kg = toNum(m[1]);
+    } else if ((m = /^@(\d+(?:[.,]\d)?)$/.exec(tok))) {
+      const v = toNum(m[1]);
+      if (v > 10) { errors.push(`${tok} (add % or kg, e.g. @${m[1]}% or @${m[1]}kg)`); continue; }
+      rx.effort = { kind: "rpe", min: v, max: v, cap: false };       // "@8" = RPE 8 (common notation)
     } else if ((m = /^rpe(<=)?(\d+(?:\.\d)?)(?:-(\d+(?:\.\d)?))?$/i.exec(tok))) {
       rx.effort = { kind: "rpe", min: toNum(m[2]), max: toNum(m[3] ?? m[2]), cap: !!m[1] };
     } else if ((m = /^rir(\d+(?:\.\d)?)$/i.exec(tok))) {

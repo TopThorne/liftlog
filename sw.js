@@ -1,9 +1,9 @@
 // Offline support: cache the app's own files. Never touches user data, never calls other sites.
-const VERSION = "liftlog-v0.2.0";
+const VERSION = "liftlog-v0.3.0";
 const FILES = [
   "./", "index.html", "manifest.webmanifest",
   "src/ui/app.js", "src/ui/chart.js", "src/ui/styles.css",
-  "src/engine/load.js", "src/engine/e1rm.js", "src/engine/rx.js", "src/engine/program.js", "src/engine/starter.js",
+  "src/engine/load.js", "src/engine/e1rm.js", "src/engine/rx.js", "src/engine/program.js", "src/engine/starter.js", "src/engine/edit.js", "src/engine/library.js",
   "src/store/db.js", "src/store/state.js",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png",
 ];

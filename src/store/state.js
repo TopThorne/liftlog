@@ -1,7 +1,7 @@
 // App state: one program document, edited through commit() so every change is
 // undoable and recorded in a dated change log. Data is never silently replaced.
 import { kvGet, kvSet, addChange, addSnapshot } from "./db.js";
-import { SCHEMA_VERSION } from "../engine/program.js";
+import { SCHEMA_VERSION, migrate } from "../engine/program.js";
 
 const UNDO_LIMIT = 200;
 let program = null;
@@ -30,14 +30,20 @@ export async function load(makeDefault) {
     program = makeDefault();
     return { error: `Saved data couldn't be read (${problem}). It was kept, not deleted. Import a backup or start fresh from the Data tab.` };
   }
-  program = raw;
+  program = migrate(raw);
   return {};
 }
 
 export function validate(p) {
   if (!p || typeof p !== "object") return "not an object";
-  if (p.schema !== SCHEMA_VERSION) return `unknown schema ${p.schema}`;
+  if (p.schema !== SCHEMA_VERSION) return `made by a different app version (schema ${p.schema})`;
   for (const k of ["lifts", "maxes", "exercises", "blocks"]) if (!Array.isArray(p[k])) return `missing ${k}`;
+  for (const b of p.blocks) {
+    if (!Number.isInteger(b.weeks) || b.weeks < 1 || b.weeks > 52) return `block “${b.name}” has ${b.weeks} weeks`;
+    if (!Array.isArray(b.days)) return `block “${b.name}” has no days list`;
+    for (const d of b.days) for (const s of d.slots || []) if (!Array.isArray(s.cells) || s.cells.length !== b.weeks) return `an exercise in “${b.name}” doesn't match its week count`;
+  }
+  for (const m of p.maxes) if (!(m.kg > 0)) return "a max is zero or negative";
   return null;
 }
 
@@ -60,24 +66,26 @@ export async function commit(label, mutate, meta = {}) {
   if (undo.length > UNDO_LIMIT) undo.shift();
   redo = [];
   program = draft;
-  emit({ label });
   await save();
-  if (storageOk) addChange({ at: new Date().toISOString(), label, group: meta.group || null }).catch(() => {});
+  if (storageOk) await addChange({ at: new Date().toISOString(), label, group: meta.group || null }).catch(() => {});
+  emit({ label });
   return true;
 }
 
 export async function undoLast() {
   const step = undo.pop(); if (!step) return null;
   redo.push({ label: step.label, program: structuredClone(program) });
-  program = step.program; emit({ label: `Undo: ${step.label}` }); await save();
-  if (storageOk) addChange({ at: new Date().toISOString(), label: `Undo: ${step.label}` }).catch(() => {});
+  program = step.program; await save();
+  if (storageOk) await addChange({ at: new Date().toISOString(), label: `Undo: ${step.label}` }).catch(() => {});
+  emit({ label: `Undo: ${step.label}` });
   return step.label;
 }
 export async function redoLast() {
   const step = redo.pop(); if (!step) return null;
   undo.push({ label: step.label, program: structuredClone(program) });
-  program = step.program; emit({ label: `Redo: ${step.label}` }); await save();
-  if (storageOk) addChange({ at: new Date().toISOString(), label: `Redo: ${step.label}` }).catch(() => {});
+  program = step.program; await save();
+  if (storageOk) await addChange({ at: new Date().toISOString(), label: `Redo: ${step.label}` }).catch(() => {});
+  emit({ label: `Redo: ${step.label}` });
   return step.label;
 }
 
@@ -87,18 +95,15 @@ export function exportJSON() {
     exportedAt: new Date().toISOString(), program }, null, 2);
 }
 
-/** Replace the program from a backup. A snapshot of the current data is taken first. */
-export async function importJSON(text) {
+/** Read a backup file without changing anything. Throws a readable error. */
+export function parseBackup(text) {
   let d;
-  try { d = JSON.parse(text); } catch { throw new Error("Not a valid JSON file."); }
-  if (d?.format !== "liftlog-export") throw new Error("Not a LiftLog backup.");
+  try { d = JSON.parse(text); } catch { throw new Error("This file isn't valid JSON."); }
+  if (d?.format !== "liftlog-export") throw new Error("This isn't a LiftLog backup.");
+  if (!(d.formatVersion >= 1 && d.formatVersion <= 1)) throw new Error(`Backup format ${d.formatVersion} needs a newer LiftLog.`);
   const problem = validate(d.program);
   if (problem) throw new Error(`Backup can't be used: ${problem}.`);
-  try { await addSnapshot("Before import", program); } catch { /* storage down: still allow */ }
-  await commit(`Imported backup from ${d.exportedAt?.slice(0, 10) ?? "file"}`, (draft) => {
-    Object.keys(draft).forEach((k) => delete draft[k]);
-    Object.assign(draft, structuredClone(d.program));
-  });
+  return { program: migrate(structuredClone(d.program)), exportedAt: d.exportedAt };
 }
 
 /** After an unreadable-data error: explicitly allow saving a fresh program. */
@@ -109,6 +114,6 @@ export async function startFresh(makeDefault) {
 }
 
 export async function replaceProgram(label, next) {
-  try { await addSnapshot(`Before: ${label}`, program); } catch {}
+  try { await addSnapshot(`Before: ${label} (was “${program.name}”)`, program); } catch {}
   await commit(label, (draft) => { Object.keys(draft).forEach((k) => delete draft[k]); Object.assign(draft, structuredClone(next)); });
 }

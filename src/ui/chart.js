@@ -1,7 +1,6 @@
 // Minimal SVG line chart: one y-axis, recessive grid, end labels, crosshair tooltip.
 const NS = "http://www.w3.org/2000/svg";
-const W = 1000;
-const M = { l: 46, r: 120, t: 14, b: 26 };
+// The viewBox matches the rendered width, so 12px text stays 12px on a phone.
 
 function el(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
@@ -19,6 +18,8 @@ const css = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
 export function lineChart(host, o) {
   host.replaceChildren();
   host.classList.add("chart");
+  const W = Math.max(300, Math.round(host.getBoundingClientRect().width || 900));
+  const M = { l: 42, r: Math.min(110, Math.round(W * 0.24)), t: 14, b: 26 };
   const h = 220, y0 = M.t + 18, y1 = h - M.b;
   const svg = el("svg", { viewBox: `0 0 ${W} ${h}`, role: "img", "aria-label": o.title }, host);
   const tip = document.createElement("div"); tip.className = "tip"; host.appendChild(tip);
@@ -26,13 +27,18 @@ export function lineChart(host, o) {
   const X = (i) => M.l + (n <= 1 ? 0.5 : i / (n - 1)) * (W - M.l - M.r);
   const Y = (v) => y1 - ((v - o.yMin) / (o.yMax - o.yMin || 1)) * (y1 - y0);
   el("text", { x: M.l, y: M.t, class: "lbl" }, svg).textContent = o.title;
+  // phase bands behind each week
+  if (o.bands) o.bands.forEach((c, i) => {
+    const half = n <= 1 ? 20 : (W - M.l - M.r) / (n - 1) / 2;
+    el("rect", { x: Math.max(M.l, X(i) - half), y: y0, width: Math.min(X(i) + half, W - M.r) - Math.max(M.l, X(i) - half), height: y1 - y0, fill: c, opacity: 0.08 }, svg);
+  });
   // grid
   const step = niceStep((o.yMax - o.yMin) / 4);
   for (let v = Math.ceil(o.yMin / step) * step; v <= o.yMax + 1e-9; v += step) {
     el("line", { x1: M.l, x2: W - M.r, y1: Y(v), y2: Y(v), stroke: css("--grid"), "stroke-width": 1 }, svg);
     el("text", { x: M.l - 8, y: Y(v) + 4, "text-anchor": "end" }, svg).textContent = `${+v.toFixed(1)}${o.unit}`;
   }
-  const every = Math.ceil(n / 12);
+  const every = Math.ceil(n / Math.max(4, Math.floor((W - M.l - M.r) / 44)));
   o.labels.forEach((l, i) => { if (i % every === 0 || i === n - 1) el("text", { x: X(i), y: h - 4, "text-anchor": "middle" }, svg).textContent = l; });
   // lines + points
   const ends = [];
@@ -51,7 +57,7 @@ export function lineChart(host, o) {
   // crosshair + tooltip
   const cross = el("line", { y1: y0, y2: y1, stroke: css("--text-secondary"), "stroke-dasharray": "3 3", opacity: 0 }, svg);
   const hit = el("rect", { x: M.l - 10, y: y0, width: W - M.l - M.r + 20, height: y1 - y0, fill: "transparent" }, svg);
-  hit.addEventListener("pointermove", (ev) => {
+  const show = (ev) => {
     const r = svg.getBoundingClientRect(); const sx = ((ev.clientX - r.left) / r.width) * W;
     let best = 0; for (let i = 1; i < n; i++) if (Math.abs(X(i) - sx) < Math.abs(X(best) - sx)) best = i;
     cross.setAttribute("x1", X(best)); cross.setAttribute("x2", X(best)); cross.setAttribute("opacity", 1);
@@ -59,7 +65,9 @@ export function lineChart(host, o) {
     o.series.forEach((s) => { const line = document.createElement("div"); line.textContent = `${s.name}: ${s.values[best] ?? "–"}${s.values[best] != null ? o.unit : ""}`; tip.append(line); });
     tip.style.display = "block";
     const left = (X(best) / W) * r.width; tip.style.left = `${Math.min(Math.max(0, left + 12), r.width - tip.offsetWidth)}px`;
-  });
+  };
+  hit.addEventListener("pointermove", show);
+  hit.addEventListener("pointerdown", show);   // tap on phones
   hit.addEventListener("pointerleave", () => { cross.setAttribute("opacity", 0); tip.style.display = "none"; });
 }
 

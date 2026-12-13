@@ -3,6 +3,7 @@
 // Loads are derived live from the lift's max, so changing a max updates every future week.
 
 import { pctLoad, explainPct } from "./load.js";
+import { dayInWeek } from "./edit.js";
 
 export const SCHEMA_VERSION = 1;
 export const uid = () =>
@@ -20,7 +21,21 @@ export const uid = () =>
  */
 
 export const PHASES = ["Accumulation", "Hypertrophy", "Intensification", "Strength", "Peak", "Deload", "Maintenance", "Taper", "Other"];
-export const MUSCLES = ["Quads", "Hamstrings", "Glutes", "Chest", "Back", "Lats", "Shoulders", "Rear delts", "Biceps", "Triceps", "Calves", "Core", "Lower back"];
+export const MUSCLES = ["Quads", "Hamstrings", "Glutes", "Adductors", "Calves", "Chest", "Lats", "Upper back", "Traps",
+  "Front delts", "Side delts", "Rear delts", "Biceps", "Triceps", "Forearms", "Core", "Lower back"];
+
+/** Bring older saved programs up to date without losing anything. */
+export function migrate(p) {
+  const rename = { Shoulders: "Front delts", Back: "Upper back" };
+  for (const e of p.exercises) {
+    e.muscles = [...new Set((e.muscles || []).map((m) => rename[m] ?? m))];
+    e.secondary = [...new Set((e.secondary || []).map((m) => rename[m] ?? m))].filter((m) => !e.muscles.includes(m));
+  }
+  for (const b of p.blocks) for (const d of b.days) {
+    if (d.kind === "meet" && !Array.isArray(d.weeks)) d.weeks = [b.weeks - 1];
+  }
+  return p;
+}
 
 /** Latest max for a lift (by date, then insertion order). */
 export function currentMax(program, liftId) {
@@ -44,7 +59,8 @@ export function programStart(program) {
       const b = program.blocks[bi];
       const meetDay = b.days.find((d) => d.kind === "meet");
       if (meetDay) {
-        const weeksBefore = program.blocks.slice(0, bi).reduce((n, x) => n + x.weeks, 0) + (b.weeks - 1);
+        const inWeek = Array.isArray(meetDay.weeks) && meetDay.weeks.length ? Math.max(...meetDay.weeks) : b.weeks - 1;
+        const weeksBefore = program.blocks.slice(0, bi).reduce((n, x) => n + x.weeks, 0) + inWeek;
         return addDays(parseDate(program.meetDate), -(weeksBefore * 7 + meetDay.weekday));
       }
     }
@@ -65,11 +81,14 @@ export function materialise(program) {
       weeks.push({
         n: n + 1, blockIndex: bi, block, week: w,
         start: weekStart,
-        days: block.days.map((day) => ({
-          day,
-          date: weekStart ? addDays(weekStart, day.weekday) : null,
-          items: day.slots.map((slot) => planSlot(program, slot, slot.cells[w] ?? null)),
-        })),
+        days: block.days.map((day) => {
+          const active = dayInWeek(day, w);
+          return {
+            day, active,
+            date: weekStart ? addDays(weekStart, day.weekday) : null,
+            items: day.slots.map((slot) => planSlot(program, slot, active ? slot.cells[w] ?? null : null)),
+          };
+        }),
       });
     }
   });
@@ -93,13 +112,14 @@ export function planSlot(program, slot, rx) {
   return out;
 }
 
-/** Weekly hard sets per muscle (planned, minimum of the set range). */
+/** Weekly hard sets per muscle (planned, minimum of the set range). Secondary muscles count half. */
 export function setsPerMuscle(program, weeks) {
   return weeks.map((wk) => {
     const tally = {};
     wk.days.forEach((d) => d.items.forEach((it) => {
       if (!it.rx || !it.ex) return;
       for (const m of it.ex.muscles || []) tally[m] = (tally[m] || 0) + it.rx.sets.min;
+      for (const m of it.ex.secondary || []) tally[m] = (tally[m] || 0) + it.rx.sets.min / 2;
     }));
     return tally;
   });
@@ -119,7 +139,7 @@ export function topPctPerLift(program, weeks) {
 // ---------- guardrail for changing a max ----------
 /** @returns {{level:'ok'|'warn'|'confirm', delta:number|null, message:string}} */
 export function checkMaxChange(prevKg, nextKg) {
-  if (!(nextKg > 0)) return { level: "confirm", delta: null, message: "Enter a positive number." };
+  if (!(nextKg > 0) || nextKg > 1000) return { level: "invalid", delta: null, message: "Enter a max between 1 and 1000 kg." };
   if (!(prevKg > 0)) return { level: "ok", delta: null, message: "" };
   const delta = nextKg / prevKg - 1;
   const pct = `${delta >= 0 ? "+" : ""}${(delta * 100).toFixed(1)}%`;
@@ -133,8 +153,15 @@ export function checkMaxChange(prevKg, nextKg) {
 
 // ---------- constructors ----------
 export function emptyProgram(name = "My program") {
-  return { schema: SCHEMA_VERSION, id: uid(), name, unit: "kg", rounding: 2.5, startDate: null, meetDate: null,
+  const p = { schema: SCHEMA_VERSION, id: uid(), name, unit: "kg", rounding: 2.5, startDate: null, meetDate: null,
     lifts: [], maxes: [], exercises: [], blocks: [] };
+  // the three competition lifts are almost always needed; they cost nothing if unused
+  for (const [name, muscles, secondary] of [["Squat", ["Quads", "Glutes"], ["Adductors", "Lower back"]],
+    ["Bench press", ["Chest", "Triceps"], ["Front delts"]], ["Deadlift", ["Hamstrings", "Glutes", "Lower back"], ["Upper back", "Traps"]]]) {
+    const id = uid(); p.lifts.push({ id, name });
+    p.exercises.push({ id: uid(), name, liftId: id, category: "main", muscles, secondary });
+  }
+  return p;
 }
 export function newBlock(name, phase, weeks) { return { id: uid(), name, phase, weeks, days: [] }; }
 export function newDay(title, weekday, kind = "training") { return { id: uid(), title, kind, weekday, slots: [] }; }
