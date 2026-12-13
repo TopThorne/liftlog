@@ -27,7 +27,7 @@ export function parseRx(input) {
   const text = String(input ?? "").trim();
   if (!text) return { ok: true, rx: null };
   const prose = PROSE.exec(text);
-  if (prose) return { ok: true, rx: fromProse(prose.groups) };
+  if (prose) { const rx = fromProse(prose.groups); const bad = checkRanges(rx); return bad ? { ok: false, error: bad, rx: null } : { ok: true, rx }; }
   return parseShorthand(text);
 }
 
@@ -61,6 +61,7 @@ function parseShorthand(text) {
     .replace(/\s+%/g, "%").replace(/(\d)\s+kg\b/gi, "$1kg").replace(/\b(rpe|rir)\s+/gi, "$1").replace(/\s+x\s+/gi, "x");
   const tokens = t.split(/\s+/).filter(Boolean);
   let sawScheme = false;
+  const rpeAndRir = tokens.filter((x) => /^(rpe|rir|@\d+(?:[.,]\d)?$)/i.test(x)).length;
   for (const tok of tokens) {
     let m;
     if ((m = /^(\d+)(?:-(\d+))?x(\d+)(?:-(\d+))?(\/side|\/s|each)?$/i.exec(tok))) {
@@ -84,11 +85,25 @@ function parseShorthand(text) {
     }
   }
   if (!sawScheme) return { ok: false, error: 'Start with sets × reps, e.g. "4x5" or "3x8-10".', rx: null };
+  const bad = checkRanges(rx); if (bad) return { ok: false, error: bad, rx: null };
+  if (rpeAndRir > 1) return { ok: false, error: "Use RPE or RIR, not both.", rx: null };
   if (rx.pct != null && rx.kg != null) return { ok: false, error: "Use either % of max or kg, not both.", rx: null };
   if (rx.pct != null && !(rx.pct > 0 && rx.pct <= 120)) return { ok: false, error: "Percent must be between 0 and 120.", rx: null };
   if (rx.effort?.kind === "rpe" && !(rx.effort.min >= 1 && rx.effort.max <= 10)) return { ok: false, error: "RPE must be 1–10.", rx: null };
   if (errors.length) return { ok: false, error: `Didn't understand: ${errors.join(" ")}`, rx: null };
   return { ok: true, rx };
+}
+
+/** Sanity limits shared by typing and importing. Returns an error string or null. */
+export function checkRanges(rx) {
+  const okR = (r, lo, hi) => r && Number.isInteger(r.min) && Number.isInteger(r.max) && r.min >= lo && r.max <= hi && r.min <= r.max;
+  if (!okR(rx.sets, 1, 20)) return "Sets must be 1–20.";
+  if (rx.reps != null && !okR(rx.reps, 1, 100)) return "Reps must be 1–100.";
+  if (rx.pct != null && !(rx.pct > 0 && rx.pct <= 120)) return "Percent must be between 0 and 120.";
+  if (rx.kg != null && !(rx.kg > 0 && rx.kg <= 1000)) return "kg must be between 0 and 1000.";
+  if (rx.effort?.kind === "rpe" && !(rx.effort.min >= 1 && rx.effort.max <= 10 && rx.effort.min <= rx.effort.max)) return "RPE must be 1–10.";
+  if (rx.effort?.kind === "rir" && !(rx.effort.value >= 0 && rx.effort.value <= 10)) return "RIR must be 0–10.";
+  return null;
 }
 
 const blank = () => ({ sets: { min: 1, max: 1 }, reps: null, perSide: false, pct: null, kg: null, effort: null, tags: [], note: "" });

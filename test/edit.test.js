@@ -87,3 +87,20 @@ test("migrate renames old muscle names and pins meet days", () => {
   assert.deepEqual(p.exercises[0].muscles, ["Front delts", "Quads"]);
   assert.deepEqual(p.blocks[0].days[0].weeks, [3]);
 });
+
+test("scoped edits move numbers by the same amount (coach round-2 finding)", () => {
+  // week 2 sets 4 → 3 must turn the 2-set deload into 1 set, not 3
+  const out = propagate(rx("2x8-10 rir3"), rx("4x8-10 rir2"), rx("3x8-10 rir2"));
+  assert.deepEqual(out.sets, { min: 1, max: 1 });
+  // RPE cap 8 → 7.5 lowers a deload's ≤6 to ≤5.5, never raises it
+  assert.equal(propagate(rx("3x3 @70% rpe<=6"), rx("5x4 @80% rpe<=8"), rx("5x4 @80% rpe<=7.5")).effort.max, 5.5);
+  // % moves by the delta
+  assert.equal(propagate(rx("3x3 @70%"), rx("5x5 @75%"), rx("5x5 @77.5%")).pct, 72.5);
+});
+
+test("parser rejects impossible values and mixed RPE/RIR", () => {
+  assert.equal(parseRx("0x5").ok, false);
+  assert.equal(parseRx("999999x999999").ok, false);
+  assert.equal(parseRx("3x5 rpe<=7 rir2").ok, false);
+  assert.equal(parseRx("0 sets of 5").ok, false);
+});

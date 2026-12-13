@@ -19,10 +19,27 @@ export function propagate(targetRx, oldRx, newRx) {
   if (!newRx) return null;                       // cleared → skip in those weeks too
   if (!targetRx || !oldRx) return structuredClone(newRx);
   const out = structuredClone(targetRx);
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(v * 100) / 100));
   for (const f of changedFields(oldRx, newRx)) {
-    out[f] = structuredClone(newRx[f]);
-    if (f === "pct" && newRx.pct != null) out.kg = null;
-    if (f === "kg" && newRx.kg != null) out.pct = null;
+    // numbers change BY the same amount, so each week keeps its own shape (a deload stays lighter)
+    if ((f === "sets" || f === "reps") && oldRx[f] && newRx[f] && out[f]) {
+      const d = newRx[f].min - oldRx[f].min, dm = newRx[f].max - oldRx[f].max;
+      const [lo, hi] = f === "sets" ? [1, 20] : [1, 100];
+      out[f] = { min: clamp(out[f].min + d, lo, hi), max: clamp(Math.max(out[f].min + d, out[f].max + dm), lo, hi) };
+    } else if (f === "pct" && oldRx.pct != null && newRx.pct != null && out.pct != null) {
+      out.pct = clamp(out.pct + newRx.pct - oldRx.pct, 1, 120);
+    } else if (f === "kg" && oldRx.kg != null && newRx.kg != null && out.kg != null) {
+      out.kg = clamp(out.kg + newRx.kg - oldRx.kg, 0.5, 1000);
+    } else if (f === "effort" && oldRx.effort?.kind === "rpe" && newRx.effort?.kind === "rpe" && out.effort?.kind === "rpe") {
+      const d = newRx.effort.max - oldRx.effort.max;
+      out.effort = { ...out.effort, min: clamp(out.effort.min + d, 1, 10), max: clamp(out.effort.max + d, 1, 10), cap: newRx.effort.cap };
+    } else if (f === "effort" && oldRx.effort?.kind === "rir" && newRx.effort?.kind === "rir" && out.effort?.kind === "rir") {
+      out.effort = { kind: "rir", value: clamp(out.effort.value + newRx.effort.value - oldRx.effort.value, 0, 10) };
+    } else {
+      out[f] = structuredClone(newRx[f]);
+    }
+    if (f === "pct" && out.pct != null) out.kg = null;
+    if (f === "kg" && out.kg != null) out.pct = null;
   }
   return out;
 }

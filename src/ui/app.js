@@ -36,7 +36,13 @@ const ui = { tab: "week", g: 0, scope: "week", sel: null, addSlotFor: null, swap
 // ---------- feedback ----------
 function toast(msg, { undo = false } = {}) {
   const t = $("#toast");
-  t.replaceChildren(h("span", {}, msg), undo ? h("button", { class: "toast-btn", onclick: async () => { const l = await S.undoLast(); if (l) toast(`Undid: ${l}`); } }, "Undo") : null);
+  const depth = S.undoDepth();   // this Undo only undoes the change it was shown for
+  const kids = [h("span", {}, msg)];
+  if (undo) kids.push(h("button", { class: "toast-btn", onclick: async () => {
+    if (S.undoDepth() !== depth) { toast("That change was followed by others — use ↶ at the top to undo step by step"); return; }
+    const l = await S.undoLast(); if (l) toast(`Undid: ${l}`);
+  } }, "Undo"));
+  t.replaceChildren(...kids);
   t.classList.toggle("actionable", undo);
   t.classList.add("on"); clearTimeout(toast.t);
   toast.t = setTimeout(() => t.classList.remove("on", "actionable"), undo ? 7000 : 3000);
@@ -59,12 +65,19 @@ function render() {
   if (ui.g >= map.length) ui.g = Math.max(0, map.length - 1);
   const view = { week: viewWeek, plan: viewPlan, lifts: viewLifts, data: viewData }[ui.tab];
   const main = $("#app");
-  main.replaceChildren(view(p, map));
+  try { main.replaceChildren(view(p, map)); }
+  catch (err) {
+    console.error(err);
+    banner("Part of this program can't be shown. Your data is unchanged — use Undo, or Data → Snapshots to restore an earlier version.");
+    if (ui.tab !== "data") { ui.tab = "data"; return render(); }
+    main.replaceChildren(h("p", {}, "Data view failed too: ", String(err.message)));
+  }
   if (keep) {
     const el = main.querySelector(`[data-key="${CSS.escape(keep)}"]`);
     if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest" }); }
   }
   if (ui.tab === "plan") drawPlanCharts(p);
+  if (ui.scrollFill) { ui.scrollFill = false; main.querySelector(".fill")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
 }
 
 // ---------- header: name, dates, timeline ----------
@@ -119,7 +132,7 @@ function scopeControl(block, w) {
   return h("div", { class: "row small scope" }, h("span", { class: "muted", id: "scope-lbl" }, "Edits apply to"),
     h("div", { class: "seg", role: "group", "aria-labelledby": "scope-lbl" },
       SCOPES.map(([k, label]) => h("button", { "aria-pressed": String(ui.scope === k), "data-key": `scope-${k}`, onclick: () => { ui.scope = k; render(); } }, label))),
-    h("span", { class: "muted small" }, ui.scope === "week" ? `week ${w + 1} of ${block.name} only` : `${block.name} weeks ${ws[0] + 1}–${ws.at(-1) + 1} · only the fields you change are copied`));
+    h("span", { class: "muted small" }, ui.scope === "week" ? `week ${w + 1} of ${block.name} only` : `${block.name} weeks ${ws[0] + 1}–${ws.at(-1) + 1} · numbers change by the same amount, a deload stays lighter`));
 }
 function scopeWeeks(block, w) {
   if (ui.scope === "week") return [w];
@@ -251,15 +264,16 @@ function dayCard(p, bi, w, day, di, planned) {
         d.blocks[bi].days[di].weekday = +e.target.value; d.blocks[bi].days.sort((a, b) => a.weekday - b.weekday);
       }).then(() => toast(`${day.title} moved to ${WEEKDAYS[+e.target.value]}`)) }, WEEKDAYS.map((n, i) => h("option", { value: i, selected: i === day.weekday }, n))),
 
-      planned.date ? h("span", { class: "muted small" }, fmtDate(planned.date)) : null),
-    h("details", { class: "day-opts", open: ui.dayOpts === day.id || ui.confirm === `delday-${day.id}`, ontoggle: (e) => { ui.dayOpts = e.target.open ? day.id : (ui.dayOpts === day.id ? null : ui.dayOpts); } },
-      h("summary", { "data-key": `dopts-${day.id}`, "aria-label": `${day.title} options` }, "⋯"),
-      h("div", { class: "row day-ctrls" }, dayKindSel, weeksSel,
+      planned.date ? h("span", { class: "muted small" }, fmtDate(planned.date)) : null,
+      h("button", { class: "btn icon ghost", "aria-expanded": String(ui.dayOpts === day.id), "aria-label": `${day.title} options`, "data-key": `dopts-${day.id}`,
+        onclick: () => { ui.dayOpts = ui.dayOpts === day.id ? null : day.id; render(); } }, "⋯")
+    ),
+    ui.dayOpts === day.id || ui.confirm === `delday-${day.id}` ? h("div", { class: "row day-ctrls day-opts-row" }, dayKindSel, weeksSel,
       ui.confirm === `delday-${day.id}`
         ? h("span", { class: "row" }, h("span", { class: "err" }, `Remove ${day.title} from all ${block.weeks} weeks?`),
           h("button", { class: "btn danger small", "data-key": `delday-yes-${day.id}`, onclick: () => { ui.confirm = null; S.commit(`${block.name}: removed ${day.title} (all weeks)`, (d) => { d.blocks[bi].days.splice(di, 1); }).then(() => { ui.focusKey = "add-day"; render(); toast(`Removed ${day.title} from all weeks`, { undo: true }); }); } }, "Remove"),
           h("button", { class: "btn ghost small", "data-key": `delday-no-${day.id}`, onclick: () => { ui.confirm = null; render(); } }, "Cancel"))
-        : h("button", { class: "btn ghost small", "data-key": `delday-${day.id}`, onclick: () => { ui.confirm = `delday-${day.id}`; ui.focusKey = `delday-no-${day.id}`; render(); } }, "Remove day…"))));
+        : h("button", { class: "btn ghost small", "data-key": `delday-${day.id}`, onclick: () => { ui.confirm = `delday-${day.id}`; ui.focusKey = `delday-no-${day.id}`; render(); } }, "Remove day…")) : null);
   const card = h("section", { class: `day${planned.active ? "" : " inactive"}`, "aria-label": day.title }, head);
   if (!planned.active) { card.append(h("div", { class: "rest" }, `Not in this week (only week ${day.weeks.map((x) => x + 1).join(", ")} of ${block.name}).`)); return card; }
   if (day.kind === "rest") { card.append(h("div", { class: "rest" }, "Rest day")); return card; }
@@ -305,7 +319,7 @@ function slotRow(p, bi, w, di, si, slot, item, day) {
           else if (s.cells[i] == null && rx != null) { /* weeks skipped on purpose stay skipped */ }
           else s.cells[i] = propagate(s.cells[i], rx, r.rx);
         });
-      }).then((changed) => { if (changed && multi) toast(`Updated ${ex?.name} in ${rangeLabel(ws)} — other values kept`, { undo: true }); });
+      }).then((changed) => { if (changed && multi) toast(`Updated ${ex?.name} in ${rangeLabel(ws)}: numbers changed by the same amount, other fields kept`, { undo: true }); });
     } });
   let load;
   if (item.kg != null) load = h("div", { class: "load", title: item.explain }, h("b", {}, fmtKg(item.kg)), " kg",
@@ -459,7 +473,7 @@ function compact(rx) {
 
 function selectCell(extend, slotId, bi, di, si, w) {
   const same = ui.sel && ui.sel.slotId === slotId;
-  if (same && (extend || ui.sel.from === ui.sel.to) && w !== ui.sel.from) ui.sel.to = w;   // second tap extends the range
+  if (same && (extend || ui.sel.from === ui.sel.to) && w !== ui.sel.from) { ui.sel.to = w; ui.scrollFill = true; }   // second tap extends the range
   else if (same && ui.sel.from === ui.sel.to && w === ui.sel.from) ui.sel = null;          // tapping the same cell clears
   else ui.sel = { slotId, bi, di, si, from: w, to: w };
   ui.focusKey = `cell-${slotId}-${w}`;
@@ -487,12 +501,12 @@ function fillBar(p) {
   const n = hi - lo + 1;
   const field = h("select", { "aria-label": "Field to change", "data-key": "fill-field", onchange: (e) => { ui.fillField = e.target.value; } },
     FILL_FIELDS.map(([v, l]) => h("option", { value: v, selected: v === ui.fillField }, l)));
-  const list = h("input", { placeholder: n === 1 ? "e.g. 75  or  +2.5" : "e.g. 72.5, 75, 80, 70  or  -1", "data-key": "fill-list", "aria-label": "Values, one per week", class: "wide", inputmode: "decimal" });
+  const list = h("input", { placeholder: n === 1 ? "e.g. 75  or  +2.5" : "e.g. 72.5, 75, 80, 70  or  -1", "data-key": "fill-list", "aria-label": "Values, one per week", class: "wide", inputmode: "text" });
   const start = h("input", { class: "num", placeholder: "start", type: "number", step: "any", inputmode: "decimal", "aria-label": "Start value" });
   const step = h("input", { class: "num", placeholder: "+/week", type: "number", step: "any", inputmode: "decimal", "aria-label": "Step per week" });
   const text = h("input", { value: formatRx(slot.cells[lo]), spellcheck: "false", autocapitalize: "off", class: "mono wide", "aria-label": "Whole prescription", "data-key": "fill-text" });
   const err = h("div", { class: "err", role: "alert" });
-  const relabel = (vals, relative) => relative ? vals.map((v) => (v >= 0 ? "+" : "") + v).join(" / ") : vals.join(" / ");
+  const relabel = (vals, relative) => relative ? "changed by " + vals.map((v) => (v >= 0 ? "+" : "") + v).join(" / ") : "→ " + vals.join(" / ");
   const applyValues = (vals, relative, how) => {
     const f = ui.fillField;
     let to = hi;
@@ -531,7 +545,7 @@ function fillBar(p) {
       h("label", { class: "f grow" }, "Values, one per week (+/− to adjust)", list),
       h("button", { class: "btn", onclick: () => {
         const r = parseFillList(list.value); if (!r.ok) { err.textContent = r.error; return; }
-        applyValues(r.values, r.relative, `→ ${relabel(r.values, r.relative)}`);
+        applyValues(r.values, r.relative, relabel(r.values, r.relative));
       } }, "Fill")),
     h("div", { class: "row end" },
       h("label", { class: "f" }, "Start", start), h("label", { class: "f" }, "Step", step),
@@ -616,8 +630,7 @@ function liftRow(p, l) {
       ui.pendingMax[l.id] = { kg, date: date.value };
       msg.replaceChildren(h("span", { class: "err" }, chk.message), " ",
         h("button", { class: "btn small", "data-key": `maxforce-${l.id}`, onclick: () => save(true) }, `Yes, ${kg} kg is right`));
-      msg.querySelector("button").focus();
-      return;
+      return;   // focus stays in the field: a second Enter must not confirm by accident
     }
     delete ui.pendingMax[l.id];
     const d0 = date.value || isoDate(new Date());
@@ -627,7 +640,8 @@ function liftRow(p, l) {
     }).then(() => toast(chk.level === "warn" ? `Saved. ${chk.message}` : `${l.name} max saved — loads updated`, { undo: true }));
   };
   if (pending) { val.value = pending.kg; date.value = pending.date; }
-  val.addEventListener("keydown", (e) => { if (e.key === "Enter") save(false); });
+  val.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(false); } });
+  val.addEventListener("input", () => { if (ui.pendingMax[l.id]) { delete ui.pendingMax[l.id]; msg.replaceChildren(); } });
   return h("div", { class: "liftrow" },
     h("div", { class: "row end" },
       h("label", { class: "f grow" }, "Lift", h("input", { value: l.name, "data-key": `lname-${l.id}`, onchange: (e) => S.commit(`Renamed lift ${l.name} → ${e.target.value}`, (d) => { d.lifts.find((x) => x.id === l.id).name = e.target.value; }) })),

@@ -2,6 +2,7 @@
 // undoable and recorded in a dated change log. Data is never silently replaced.
 import { kvGet, kvSet, addChange, addSnapshot } from "./db.js";
 import { SCHEMA_VERSION, migrate } from "../engine/program.js";
+import { checkRanges } from "../engine/rx.js";
 
 const UNDO_LIMIT = 200;
 let program = null;
@@ -12,6 +13,7 @@ const listeners = new Set();
 
 export const getProgram = () => program;
 export const canUndo = () => undo.length > 0;
+export const undoDepth = () => undo.length;
 export const canRedo = () => redo.length > 0;
 export const storageAvailable = () => storageOk;
 export const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
@@ -38,12 +40,26 @@ export function validate(p) {
   if (!p || typeof p !== "object") return "not an object";
   if (p.schema !== SCHEMA_VERSION) return `made by a different app version (schema ${p.schema})`;
   for (const k of ["lifts", "maxes", "exercises", "blocks"]) if (!Array.isArray(p[k])) return `missing ${k}`;
+  if (typeof p.name !== "string" || !(p.rounding > 0 && p.rounding <= 25)) return "bad program name or rounding";
+  const lifts = new Set(p.lifts.map((l) => l.id)), exs = new Set(p.exercises.map((e) => e.id));
+  for (const e of p.exercises) if (typeof e.name !== "string" || (e.liftId && !lifts.has(e.liftId))) return `exercise “${e.name}” is broken`;
   for (const b of p.blocks) {
-    if (!Number.isInteger(b.weeks) || b.weeks < 1 || b.weeks > 52) return `block “${b.name}” has ${b.weeks} weeks`;
+    if (!Number.isInteger(b.weeks) || b.weeks < 1 || b.weeks > 16) return `block “${b.name}” has ${b.weeks} weeks (1–16 allowed)`;
     if (!Array.isArray(b.days)) return `block “${b.name}” has no days list`;
-    for (const d of b.days) for (const s of d.slots || []) if (!Array.isArray(s.cells) || s.cells.length !== b.weeks) return `an exercise in “${b.name}” doesn't match its week count`;
+    for (const d of b.days) {
+      if (!Array.isArray(d.slots) || !(d.weekday >= 0 && d.weekday <= 6)) return `a day in “${b.name}” is broken`;
+      for (const s of d.slots) {
+        if (!exs.has(s.exerciseId)) return `“${b.name}” uses an exercise that doesn't exist`;
+        if (!Array.isArray(s.cells) || s.cells.length !== b.weeks) return `an exercise in “${b.name}” doesn't match its week count`;
+        for (const c of s.cells) {
+          if (c == null) continue;
+          if (typeof c !== "object" || !c.sets || !Array.isArray(c.tags)) return `a prescription in “${b.name}” is broken`;
+          const bad = checkRanges(c); if (bad) return `“${b.name}”: ${bad}`;
+        }
+      }
+    }
   }
-  for (const m of p.maxes) if (!(m.kg > 0)) return "a max is zero or negative";
+  for (const m of p.maxes) if (!(m.kg > 0 && m.kg <= 1000) || !lifts.has(m.liftId)) return "a max is out of range (1–1000 kg) or has no lift";
   return null;
 }
 

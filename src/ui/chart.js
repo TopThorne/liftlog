@@ -68,7 +68,9 @@ export function lineChart(host, o) {
   };
   hit.addEventListener("pointermove", show);
   hit.addEventListener("pointerdown", show);   // tap on phones
-  hit.addEventListener("pointerleave", () => { cross.setAttribute("opacity", 0); tip.style.display = "none"; });
+  const hide = () => { cross.setAttribute("opacity", 0); tip.style.display = "none"; };
+  hit.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse") hide(); });   // touch: keep the value visible after a tap
+  document.addEventListener("pointerdown", (ev) => { if (!host.contains(ev.target)) hide(); });
 }
 
 function niceStep(v) { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); const m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; }
