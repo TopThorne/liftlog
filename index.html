@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Only this site's own files may load. No trackers, no third parties, no data leaves the device. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#191919" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<title>LiftLog</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="src/ui/styles.css">
+</head>
+<body class="viz-root">
+<header class="top">
+  <div class="brand">LiftLog <span class="muted small">offline · private</span></div>
+  <nav role="tablist" aria-label="Sections">
+    <button role="tab" data-tab="week" aria-selected="true">Week</button>
+    <button role="tab" data-tab="plan" aria-selected="false">Plan</button>
+    <button role="tab" data-tab="lifts" aria-selected="false">Lifts &amp; maxes</button>
+    <button role="tab" data-tab="data" aria-selected="false">Data</button>
+  </nav>
+  <div class="undo">
+    <button class="btn icon" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+    <button class="btn icon" id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">↷</button>
+  </div>
+</header>
+<div id="banner" class="banner" hidden></div>
+<main id="app" tabindex="-1"></main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<noscript>LiftLog needs JavaScript. It runs entirely on your device.</noscript>
+<script type="module" src="src/ui/app.js"></script>
+</body>
+</html>
